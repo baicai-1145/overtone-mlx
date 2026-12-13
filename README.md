@@ -66,6 +66,27 @@ restored = model.enhance(wav, steps=2, seed=42)
 save_audio("output.flac", restored)
 ```
 
+## mpv Plugin
+
+Stream restored 48 kHz audio live inside `mpv` for local music or video files (`.mp3`, `.m4a`, `.ogg`, `.opus`, `.mkv`, `.mp4`, etc.) with seeking and instant A/B toggling:
+
+```bash
+pip install git+https://github.com/fakerybakery/overtone.git
+overtone install-mpv
+```
+
+Controls in `mpv`:
+- **`Alt+o`** — toggle Overtone ON / OFF (first press starts a local loopback server and adds the restored audio track; subsequent presses switch instantly between original and restored audio)
+- **`Alt+O`** (`Alt+Shift+o`) — switch between `small` (default, faster for real-time playback) and `base`
+
+Options live in `~/.config/mpv/script-opts/overtone.conf` (e.g. set `auto_enable=yes` or `model=base`). To remove:
+
+```bash
+overtone uninstall-mpv
+```
+
+How it works: `overtone.lua` launches a local loopback (`127.0.0.1`, token-authenticated) HTTP server (`overtone mpv-server`) that serves the active audio stream as an HTTP `Range`-seekable 48 kHz WAV processed in overlap-add chunks with lookahead prefetching, attached via `mpv`'s `audio-add` so A/V sync and timeline seeking stay intact.
+
 ## Samples
 
 Short 8-second excerpts comparing degraded inputs against `base` (2 steps, 48 kHz FLAC) are included in `samples/`:

@@ -23,3 +23,6 @@ overtone = "overtone.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["overtone*"]
+
+[tool.setuptools.package-data]
+overtone = ["mpv_plugin/*.lua"]
