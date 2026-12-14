@@ -1,4 +1,4 @@
-"""HTTP Range-seekable streaming 48 kHz WAV server for mpv and compatible players.
+"""Overtone's HTTP Range-seekable WAV server adapted for MLX inference.
 
 Exposes any audio/video file (MP3, AAC, Opus, FLAC, MKV, MP4, ...) as a virtual
 48 kHz 16-bit stereo WAV with full HTTP Range seeking and overlap-add chunking.
@@ -21,7 +21,6 @@ from urllib.parse import parse_qs, urlparse
 
 import av
 import numpy as np
-import torch
 
 from .inference import DEFAULT_REPO, Overtone
 from .spectral import HOP_LENGTH, SAMPLE_RATE
@@ -250,7 +249,7 @@ class OvertoneStreamEngine:
         fp16: bool = True,
         steps: int = 2,
         seed: int = 42,
-        cache_chunks: int = 64,
+        cache_chunks: int = 4,
     ) -> None:
         self.repo_id = repo_id
         self.variant = variant
@@ -276,7 +275,7 @@ class OvertoneStreamEngine:
             fp16=fp16,
             token=os.environ.get("HF_TOKEN"),
         )
-        # Warm up GPU/MPS kernels once so the first mpv chunk is fast
+        # Compile the fixed-size MLX graph before serving the first window.
         dummy = np.zeros((2, CHUNK_LEN), dtype=np.float32)
         self._run_single_chunk(dummy, seed=self.seed)
 
@@ -316,12 +315,7 @@ class OvertoneStreamEngine:
             return src
 
     def _run_single_chunk_locked(self, seg: np.ndarray, seed: int) -> np.ndarray:
-        use_amp = self.fb.device.type in ("cuda", "mps") and self.fb.dtype != torch.float32
-        x = torch.from_numpy(np.ascontiguousarray(seg, dtype=np.float32)).unsqueeze(0).to(self.fb.device)
-        with torch.inference_mode():
-            with torch.amp.autocast(self.fb.device.type, dtype=self.fb.dtype, enabled=use_amp):
-                y = self.fb.model.enhance_wav(x, steps=self.steps, solver="euler", seed=seed)
-        return y[0].float().cpu().numpy()
+        return self.fb._enhance_chunk(seg, self.steps, "euler", seed)
 
     def _run_single_chunk(self, seg: np.ndarray, seed: int) -> np.ndarray:
         with self.infer_lock:
@@ -524,7 +518,7 @@ def make_handler(engine: OvertoneStreamEngine, token: str):
                     {
                         "status": "ok",
                         "model": engine.variant,
-                        "device": engine.fb.device.type,
+                        "device": engine.fb.device.type.name,
                         "steps": engine.steps,
                     },
                 )
@@ -581,7 +575,7 @@ def run_server(
                 "token": tok,
                 "pid": os.getpid(),
                 "model": engine.variant,
-                "device": engine.fb.device.type,
+                "device": engine.fb.device.type.name,
             }
         ),
         encoding="utf-8",
@@ -594,7 +588,7 @@ def run_server(
 
     print(
         f"Overtone mpv server listening on http://{host}:{actual_port} "
-        f"(model={engine.variant}, device={engine.fb.device.type}, steps={steps})",
+        f"(model={engine.variant}, device={engine.fb.device.type.name}, steps={steps})",
         flush=True,
     )
 
@@ -630,7 +624,7 @@ def main() -> None:
     parser.add_argument("--model", choices=["base", "small"], default="small")
     parser.add_argument("--repo", default=DEFAULT_REPO)
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--no-fp16", action="store_true", help="Disable float16/bfloat16 autocast")
+    parser.add_argument("--no-fp16", action="store_true", help="Use float32 network weights")
     parser.add_argument("--steps", type=int, default=2)
     parser.add_argument("--idle-timeout", type=int, default=1800, help="Auto-exit after N idle seconds (0=never)")
     parser.add_argument("--state-file", type=Path, default=None)

@@ -4,6 +4,8 @@ __pycache__/
 dist/
 build/
 .venv/
+.tmp/
+/weights/
 .DS_Store
 *.pt
 *.safetensors

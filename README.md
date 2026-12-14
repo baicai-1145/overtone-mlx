@@ -1,61 +1,81 @@
-# Overtone
+# Overtone MLX
 
-48 kHz stereo audio bandwidth extension and codec restoration.
+Restore compressed or band-limited stereo audio to 48 kHz on Apple silicon. This fork ports [Overtone by fakerybakery](https://github.com/fakerybakery/overtone) to MLX, with GPU kernels for the convolution and attention layers. Inference runs without PyTorch or MPS.
 
-**Links:** [Weights (Hugging Face)](https://huggingface.co/mrfakename/overtone) | [Demo Space](https://huggingface.co/spaces/mrfakename/overtone-demo)
+MLX loads the [original checkpoints](https://huggingface.co/mrfakename/overtone) directly. The network runs in FP16 by default. Spectral transforms, waveform normalization and the two-step flow solver use float32.
 
-> **Note:** This is an experimental release and outputs can still contain audible artifacts. A more thoroughly trained release will follow later.
-
-Overtone restores compressed or band-limited stereo audio (low-bitrate MP3, AAC, Ogg Vorbis, Opus, lowpass-filtered tracks) back to full 48 kHz bandwidth in 2 flow-matching steps. It operates directly in cubic-compressed Mid/Side complex STFT space with a 2D Conv U-Net and Axial DiT bottleneck, without a separate neural vocoder.
-
-This repository contains inference code only.
+The model is experimental and can introduce audible artifacts. Listen to the [upstream samples](#samples) or try the [original demo](https://huggingface.co/spaces/mrfakename/overtone-demo).
 
 ![Input vs Restored Spectrograms](assets/spectrograms.png)
 
 ## Models
 
-| Variant | Parameters | Size (FP16) | Default steps | MPS FP16 speed | Notes |
-|---|---:|---:|---:|---:|---|
-| `base` | 30.8M | 61.6 MB | 2 | ~1.4x realtime | Dual-scale 0–9 / 9–24 kHz bottleneck, gated residual (default) |
-| `small` | 18.7M | 37.4 MB | 2 | ~4.2x realtime | Uniform 32-band bottleneck, faster inference |
+| Variant | Parameters | Size (FP16) | Default steps | Notes |
+|---|---:|---:|---:|---|
+| `base` | 30.8M | 61.6 MB | 2 | Dual-scale 0–9 / 9–24 kHz bottleneck, gated residual (default) |
+| `small` | 18.7M | 37.4 MB | 2 | Uniform 32-band bottleneck, faster inference |
 
 Weights are stored as `.safetensors` in [mrfakename/overtone](https://huggingface.co/mrfakename/overtone).
 
-## Install
+## Quick start
+
+Use Python 3.10 or later on an Apple silicon Mac. Create a fresh environment because this fork and the original project share the `overtone` command and import name.
 
 ```bash
-pip install git+https://github.com/fakerybakery/overtone.git
+git clone https://github.com/baicai-1145/overtone-mlx.git
+cd overtone-mlx
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+overtone samples/dreams_input.mp3 restored.flac --fast
 ```
 
-Or from a local checkout:
-
-```bash
-pip install -e .
-```
+The first run downloads the Small model and its configuration from Hugging Face. For offline use, place both `overtone-small.safetensors` and `overtone-small.json` in `weights/` and pass `--repo weights`.
 
 ## CLI
 
 ```bash
-# Default (base model, 2 Euler steps, auto device)
+# Default base model, 2 Euler steps, MLX GPU
 overtone input.mp3 output.flac
 
-# Faster small model with FP16/BF16 autocast
-overtone input.mp3 output.flac --model small --fp16
+# Full two-step Small restoration with local weights
+overtone input.mp3 output.flac --repo weights --fast
 
-# Use local safetensors weights
-overtone input.mp3 output.flac --weights overtone-base.safetensors --config overtone-base.json --fp16
+# Select an individual checkpoint and its adjacent JSON file
+overtone input.mp3 output.flac --weights weights/overtone-base.safetensors
 ```
+
+The CLI decodes, enhances and writes overlapping windows incrementally. Memory use stays bounded for long recordings.
+
+`--fast` selects `small` and keeps the standard two Euler steps, 2.72 s windows and 25% overlap. An explicit `--model` or `--weights` takes precedence. The one-step setting can severely attenuate restored high frequencies.
+
+## Performance on M4
+
+Measured on a MacBook Air with an 8-core M4 GPU, 16 GB of unified memory and MLX 0.32.5.
+
+| Model | Audio processed | Elapsed time | Realtime speed | Peak process memory |
+|---|---:|---:|---:|---:|
+| Small | 80 s | 11.63 s | 6.88× | 745 MiB |
+| Base | 80 s | 37.54 s | 2.13× | 770 MiB |
+
+Each model processed the five bundled 8-second inputs twice with two Euler steps, 2.72 s windows and 25% overlap. Timing starts after model loading and includes decoding, inference, overlap-add and FLAC writing. Speed varies with GPU load and sustained use.
+
+Both variants use fused MLX Metal kernels. Eligible 3×3 convolutions keep eight Winograd tiles in threadgroup memory through activation, convolution and residual addition. The attention kernel projects Q, K and V directly into the attention layout, including normalization and rotary embeddings. The feed-forward kernel combines the two input projections with SwiGLU. Small also computes adjacent output frames together. These optimizations can introduce small floating-point differences. Use `--no-fp16` for the float32 network with standard MLX operations.
+
+Streaming inference queues one window ahead so the GPU can run during audio I/O. For standard windows, MLX uses a 512 MiB working memory budget and a 384 MiB cache budget. Windows shorter than 64 STFT hops use 256 MiB and 192 MiB respectively. These are soft limits. Peak process memory can be higher. The inference code respects lower limits set by the caller and restores the previous settings after submitting each window.
 
 ## Python API
 
 ```python
 from overtone import Overtone
 
-model = Overtone.from_pretrained("mrfakename/overtone", variant="base", fp16=True)
-model.enhance_file("input.mp3", "output.flac", steps=2)
+model = Overtone.from_pretrained(variant="small")
+frames = model.enhance_file("input.mp3", "output.flac", steps=2, return_audio=False)
 ```
 
-For in-memory stereo waveforms (`float32` numpy array of shape `[2, N]` at 48 kHz):
+`return_audio=False` streams the file and returns the sample count per channel. The default returns the full restored array. A fixed seed is reproducible in MLX, whose noise generator differs from the original implementation.
+
+For in-memory stereo waveforms, use a `float32` NumPy array of shape `[2, N]` at 48 kHz.
 
 ```python
 from overtone import Overtone, load_audio, save_audio
@@ -71,7 +91,6 @@ save_audio("output.flac", restored)
 Stream restored 48 kHz audio live inside `mpv` for local music or video files (`.mp3`, `.m4a`, `.ogg`, `.opus`, `.mkv`, `.mp4`, etc.) with seeking and instant A/B toggling:
 
 ```bash
-pip install git+https://github.com/fakerybakery/overtone.git
 overtone install-mpv
 ```
 
@@ -99,6 +118,10 @@ Short 8-second excerpts comparing degraded inputs against `base` (2 steps, 48 kH
 | Dave Brubeck — Take Five (32 kbps MP3, 22 kHz) | [input](samples/take_five_input.mp3) | [restored](samples/take_five_restored.flac) |
 | Dua Lipa — Levitating (48 kbps AAC, 24 kHz) | [input](samples/levitating_input.m4a) | [restored](samples/levitating_restored.flac) |
 
-## License
+## Tests
 
-Apache 2.0
+Run `python -m unittest discover -s tests -v` from the checkout. The checkpoint tests use local files in `weights/` and skip when the Small checkpoint is absent.
+
+## License and credits
+
+This fork retains the [Apache 2.0 license](LICENSE) and the original project's samples and spectrogram. The MLX port changes model inference, audio processing, the CLI and the mpv backend. Model weights are distributed separately by [mrfakename](https://huggingface.co/mrfakename/overtone).

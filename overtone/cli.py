@@ -1,4 +1,4 @@
-"""Command-line interface for Overtone."""
+"""Overtone command-line interface adapted for MLX inference."""
 
 from __future__ import annotations
 
@@ -8,11 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-import torch
-
-from .inference import DEFAULT_REPO, Overtone, load_audio, save_audio
+from .inference import DEFAULT_REPO, Overtone
 from .mpv_install import install_mpv_plugin, uninstall_mpv_plugin
-from .mpv_server import run_server
 from .spectral import SAMPLE_RATE
 
 
@@ -26,16 +23,18 @@ def _run_enhance(argv: list[str]) -> None:
     parser.add_argument(
         "--model",
         choices=["base", "small"],
-        default="base",
-        help="Model variant: base (30.8M, default) or small (18.7M, faster)",
+        help="Choose base (30.8M, default) or small (18.7M, faster)",
     )
-    parser.add_argument("--repo", type=str, default=DEFAULT_REPO, help="Hugging Face model repo ID")
+    parser.add_argument("--fast", action="store_true", help="Select small with the full two-step restoration")
+    parser.add_argument("--repo", default=DEFAULT_REPO, help="Local weights directory or Hugging Face model repo ID")
     parser.add_argument("--weights", type=Path, default=None, help="Local .safetensors weights path")
-    parser.add_argument("--config", type=Path, default=None, help="Local .json config path (required with --weights)")
-    parser.add_argument("--steps", type=int, default=2, help="ODE integration steps (default: 2)")
+    parser.add_argument("--config", type=Path, default=None, help="Defaults to the .json next to --weights")
+    parser.add_argument("--steps", type=int, default=2, help="ODE integration steps (default 2)")
     parser.add_argument("--solver", choices=["euler", "midpoint"], default="euler")
-    parser.add_argument("--device", type=str, default="auto", help="cuda, mps, cpu, or auto")
-    parser.add_argument("--fp16", action="store_true", help="Use float16 on MPS or bfloat16 on CUDA")
+    parser.add_argument("--device", choices=["auto", "mlx", "gpu", "cpu"], default="auto", help="MLX GPU by default")
+    parser.add_argument("--fp16", action=argparse.BooleanOptionalAction, default=True, help="FP16 network (default)")
+    parser.add_argument("--chunk-seconds", type=float, default=2.72, help="Window length in seconds (default 2.72)")
+    parser.add_argument("--overlap", type=float, default=0.25, help="Fraction of overlap between windows (default 0.25)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--subtype", type=str, default="PCM_24", help="Output PCM subtype (default: PCM_24)")
     args = parser.parse_args(argv)
@@ -46,28 +45,30 @@ def _run_enhance(argv: list[str]) -> None:
     else:
         fb = Overtone.from_pretrained(
             repo_id=args.repo,
-            variant=args.model,
+            variant=args.model or ("small" if args.fast else "base"),
             device=args.device,
             fp16=args.fp16,
             token=os.environ.get("HF_TOKEN"),
         )
 
-    wav = load_audio(args.input)
-    dur_s = wav.shape[1] / SAMPLE_RATE
-
     t0 = time.perf_counter()
-    enh = fb.enhance(wav, steps=args.steps, solver=args.solver, seed=args.seed)
-    if fb.device.type == "cuda":
-        torch.cuda.synchronize()
-    elif fb.device.type == "mps":
-        torch.mps.synchronize()
+    samples = fb.enhance_file(
+        args.input,
+        args.output,
+        steps=args.steps,
+        solver=args.solver,
+        seed=args.seed,
+        subtype=args.subtype,
+        chunk_seconds=args.chunk_seconds,
+        overlap=args.overlap,
+        return_audio=False,
+    )
     dt = time.perf_counter() - t0
-
-    save_audio(args.output, enh, subtype=args.subtype)
+    dur_s = samples / SAMPLE_RATE
     rtf = dt / max(dur_s, 1e-6)
     print(
         f"{args.input.name} -> {args.output} "
-        f"({dur_s:.2f}s in {dt:.2f}s, {1.0 / max(rtf, 1e-6):.1f}x realtime on {fb.device.type})"
+        f"({dur_s:.2f}s in {dt:.2f}s, {1.0 / max(rtf, 1e-6):.1f}x realtime on MLX {fb.device.type.name})"
     )
 
 
@@ -79,7 +80,7 @@ def _run_install_mpv(argv: list[str]) -> None:
     parser.add_argument("--dir", type=Path, default=None, help="Custom mpv config directory")
     parser.add_argument("--model", choices=["small", "base"], default="small", help="Default model (default: small)")
     parser.add_argument("--auto-enable", action="store_true", help="Automatically enable on every file opened in mpv")
-    parser.add_argument("--no-fp16", action="store_true", help="Disable float16/bfloat16 autocast")
+    parser.add_argument("--no-fp16", action="store_true", help="Use float32 network weights")
     parser.add_argument("--steps", type=int, default=2)
     parser.add_argument("--device", type=str, default="auto")
     args = parser.parse_args(argv)
@@ -114,6 +115,8 @@ def _run_uninstall_mpv(argv: list[str]) -> None:
 
 
 def _run_mpv_server(argv: list[str]) -> None:
+    from .mpv_server import run_server
+
     parser = argparse.ArgumentParser(
         prog="overtone mpv-server",
         description="Run the local HTTP streaming server for mpv.",
