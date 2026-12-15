@@ -14,8 +14,18 @@ from .spectral import SAMPLE_RATE
 
 
 def _run_enhance(argv: list[str]) -> None:
+    prog = Path(sys.argv[0]).name
     parser = argparse.ArgumentParser(
         description="Restore compressed or band-limited stereo audio to 48 kHz.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "commands:\n"
+            f"  {prog} serve [options]        HTTP API server (needs overtone-mlx[server])\n"
+            f"  {prog} mpv-server [options]   local streaming server for mpv\n"
+            f"  {prog} install-mpv [options]  install the mpv plugin\n"
+            f"  {prog} uninstall-mpv          remove the mpv plugin\n"
+            f"\nRun '{prog} COMMAND --help' for command options."
+        ),
     )
     parser.add_argument("input", type=Path, help="Input audio file (mp3, aac, m4a, ogg, opus, wav, flac)")
     parser.add_argument("output", type=Path, help="Output audio file (.flac or .wav)")
@@ -142,9 +152,63 @@ def _run_mpv_server(argv: list[str]) -> None:
     )
 
 
+def _run_serve(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} serve",
+        description="Serve 48 kHz restoration over an HTTP API.",
+        epilog='Requires pip install "overtone-mlx[server]". A non-loopback --host needs a non-empty --api-key.',
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+    parser.add_argument(
+        "--model", choices=["small", "base"], default="small", help="Default model (default: small)"
+    )
+    parser.add_argument(
+        "--repo", default=DEFAULT_REPO, help="Local weights directory or Hugging Face model repo ID"
+    )
+    parser.add_argument(
+        "--device", choices=["auto", "mlx", "gpu", "cpu"], default="auto", help="MLX device (default: auto)"
+    )
+    parser.add_argument("--no-fp16", action="store_true", help="Use float32 network weights")
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("OVERTONE_API_KEY") or None,
+        help="API key, required for non-loopback hosts (default: $OVERTONE_API_KEY)",
+    )
+    parser.add_argument(
+        "--max-upload-mb", type=int, default=256, help="Maximum upload size in MiB (default: 256)"
+    )
+    args = parser.parse_args(argv)
+    if args.max_upload_mb <= 0:
+        parser.error("--max-upload-mb must be a positive integer")
+
+    try:
+        from .api import run_server
+    except ModuleNotFoundError as exc:
+        server_modules = {"fastapi", "uvicorn", "starlette", "python_multipart", "multipart"}
+        if (exc.name or "").split(".")[0] not in server_modules:
+            raise
+        parser.error(
+            f'Missing {exc.name}. Run pip install "overtone-mlx[server]" '
+            'or pip install ".[server]" from a checkout.'
+        )
+    run_server(
+        host=args.host,
+        port=args.port,
+        model=args.model,
+        repo=args.repo,
+        device=args.device,
+        fp16=not args.no_fp16,
+        api_key=args.api_key,
+        max_upload_mb=args.max_upload_mb,
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] == "install-mpv":
+    if args and args[0] == "serve":
+        _run_serve(args[1:])
+    elif args and args[0] == "install-mpv":
         _run_install_mpv(args[1:])
     elif args and args[0] == "uninstall-mpv":
         _run_uninstall_mpv(args[1:])

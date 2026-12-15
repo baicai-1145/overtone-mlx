@@ -61,22 +61,26 @@ def _load_weights(path: str | Path, dtype: mx.Dtype) -> list[tuple[str, mx.array
     return weights
 
 
-def _decode(path: str | Path, max_seconds: float | None = None) -> Iterator[np.ndarray]:
+def _decode_container(container: av.container.InputContainer, max_seconds: float | None = None) -> Iterator[np.ndarray]:
     remaining = int(max_seconds * SAMPLE_RATE) if max_seconds is not None else None
+    resampler = av.AudioResampler(format="fltp", layout="stereo", rate=SAMPLE_RATE, frame_size=32768)
+    decoded = False
+    for frame in chain(container.decode(audio=0), [None]):  # Flush delayed samples at EOF.
+        for output in resampler.resample(frame):
+            decoded = True
+            samples = output.to_ndarray()[:, :remaining]
+            yield np.clip(samples, -1.0, 1.0)
+            if remaining is not None:
+                remaining -= samples.shape[1]
+                if remaining <= 0:
+                    return
+    if not decoded:
+        raise RuntimeError(f"Could not decode audio from {container.name}")
+
+
+def _decode(path: str | Path, max_seconds: float | None = None) -> Iterator[np.ndarray]:
     with av.open(str(path)) as container:
-        resampler = av.AudioResampler(format="fltp", layout="stereo", rate=SAMPLE_RATE, frame_size=32768)
-        decoded = False
-        for frame in chain(container.decode(audio=0), [None]):  # Flush delayed samples at EOF.
-            for output in resampler.resample(frame):
-                decoded = True
-                samples = output.to_ndarray()[:, :remaining]
-                yield np.clip(samples, -1.0, 1.0)
-                if remaining is not None:
-                    remaining -= samples.shape[1]
-                    if remaining <= 0:
-                        return
-        if not decoded:
-            raise RuntimeError(f"Could not decode audio from {path}")
+        yield from _decode_container(container, max_seconds)
 
 
 def load_audio(path: str | Path, max_seconds: float | None = None) -> np.ndarray:

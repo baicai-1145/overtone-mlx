@@ -86,6 +86,48 @@ restored = model.enhance(wav, steps=2, seed=42)
 save_audio("output.flac", restored)
 ```
 
+## HTTP API
+
+Install the optional server dependencies from PyPI. The regular CLI and Python API work without them.
+
+```bash
+python -m pip install --upgrade 'overtone-mlx[server]'
+overtone-mlx serve --model small --port 8000
+```
+
+The server loads one model at startup and runs requests in order on one MLX worker. It defaults to Small with two Euler steps. Use `--model base` for Base or `--repo weights` for local checkpoints. Open [Swagger UI](http://127.0.0.1:8000/docs) to try the endpoints.
+
+Upload an audio file as the multipart field `file`. The output is 48 kHz stereo WAV with 24-bit PCM.
+
+```bash
+api=http://127.0.0.1:8000
+curl -fS -F 'file=@input.mp3' "$api/v1/enhance" -o restored.wav
+curl -fS -N -F 'file=@input.mp3' "$api/v1/enhance/stream" | ffplay -nodisp -autoexit -i -
+```
+
+The streaming endpoint starts sending PCM after the first enhanced block. The WAV header uses unknown sizes (`0xffffffff`). Use `/v1/enhance` for a file with the final frame count.
+
+For asynchronous processing, submit the file and poll the job ID from the JSON response.
+
+```bash
+curl -fS -F 'file=@input.mp3' "$api/v1/jobs"
+# Set id to the returned id, then poll until status is completed.
+curl -fS "$api/v1/jobs/$id"
+curl -fS "$api/v1/jobs/$id/result" -o restored.wav
+```
+
+Job status is `queued`, `running`, `completed` or `failed`. Progress ranges from 0 to 1 and can be null when the duration is unknown. A completed job includes a `result_url`. Downloading early returns 409. The server keeps the last eight finished jobs for up to one hour. Expired and unknown IDs return 404. Stopping the server clears the files.
+
+Uploads are limited to 256 MiB by default (`--max-upload-mb`) and one hour of audio. The shared queue accepts eight outstanding requests including uploads. A full queue returns 429 with a `Retry-After` header.
+
+The default listener is `127.0.0.1`. Set `OVERTONE_API_KEY` before startup to protect all `/v1` routes, including `GET /v1/models`. A key is required when binding beyond loopback. Send it in the Authorization header.
+
+```bash
+curl -fS -H "Authorization: Bearer $OVERTONE_API_KEY" "$api/v1/models"
+```
+
+`GET /health`, `/docs` and `/openapi.json` remain public. The server uses plain HTTP, so use a trusted network or a TLS reverse proxy for remote access.
+
 ## mpv Plugin
 
 Stream restored 48 kHz audio live inside `mpv` for local music or video files (`.mp3`, `.m4a`, `.ogg`, `.opus`, `.mkv`, `.mp4`, etc.) with seeking and instant A/B toggling:
@@ -125,11 +167,11 @@ For development, install from a checkout in a fresh virtual environment.
 ```bash
 git clone https://github.com/baicai-1145/overtone-mlx.git
 cd overtone-mlx
-python -m pip install -e .
+python -m pip install -e '.[server]' httpx
 python -m unittest discover -s tests -v
 ```
 
-The checkpoint tests use local files in `weights/` and skip when the Small checkpoint is absent.
+The checkpoint tests use local files in `weights/` and skip when the Small checkpoint is absent. HTTP integration tests skip when the server extra or HTTP client is missing.
 
 ## License and credits
 
