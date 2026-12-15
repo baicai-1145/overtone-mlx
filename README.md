@@ -6,7 +6,7 @@ MLX loads the [original checkpoints](https://huggingface.co/mrfakename/overtone)
 
 The model is experimental and can introduce audible artifacts. Listen to the [upstream samples](#samples) or try the [original demo](https://huggingface.co/spaces/mrfakename/overtone-demo).
 
-![Input vs Restored Spectrograms](assets/spectrograms.png)
+![Input vs Restored Spectrograms](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/assets/spectrograms.png)
 
 ## Models
 
@@ -22,13 +22,13 @@ Weights are stored as `.safetensors` in [mrfakename/overtone](https://huggingfac
 Use Python 3.10 or later on an Apple silicon Mac. Create a fresh environment because this fork and the original project share the `overtone` command and import name.
 
 ```bash
-git clone https://github.com/baicai-1145/overtone-mlx.git
-cd overtone-mlx
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
-overtone samples/dreams_input.mp3 restored.flac --fast
+python -m pip install overtone-mlx
+overtone-mlx input.mp3 restored.flac --fast
 ```
+
+Replace `input.mp3` with your audio file. Both `overtone-mlx` and `overtone` run the same CLI. In Python, use `from overtone import Overtone`.
 
 The first run downloads the Small model and its configuration from Hugging Face. For offline use, place both `overtone-small.safetensors` and `overtone-small.json` in `weights/` and pass `--repo weights`.
 
@@ -108,20 +108,29 @@ How it works: `overtone.lua` launches a local loopback (`127.0.0.1`, token-authe
 
 ## Samples
 
-Short 8-second excerpts comparing degraded inputs against `base` (2 steps, 48 kHz FLAC) are included in `samples/`:
+The [source repository](https://github.com/baicai-1145/overtone-mlx) includes 8-second excerpts comparing degraded inputs with the original Base model's two-step output.
 
 | Clip | Input | Restored (48 kHz) |
 |---|---|---|
-| Daft Punk — Get Lucky (32 kbps MP3, 22 kHz) | [input](samples/get_lucky_input.mp3) | [restored](samples/get_lucky_restored.flac) |
-| Radiohead — Jigsaw Falling Into Place (32 kbps MP3, 22 kHz) | [input](samples/jigsaw_input.mp3) | [restored](samples/jigsaw_restored.flac) |
-| Fleetwood Mac — Dreams (32 kbps MP3, 22 kHz) | [input](samples/dreams_input.mp3) | [restored](samples/dreams_restored.flac) |
-| Dave Brubeck — Take Five (32 kbps MP3, 22 kHz) | [input](samples/take_five_input.mp3) | [restored](samples/take_five_restored.flac) |
-| Dua Lipa — Levitating (48 kbps AAC, 24 kHz) | [input](samples/levitating_input.m4a) | [restored](samples/levitating_restored.flac) |
+| Daft Punk — Get Lucky (32 kbps MP3, 22 kHz) | [input](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/get_lucky_input.mp3) | [restored](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/get_lucky_restored.flac) |
+| Radiohead — Jigsaw Falling Into Place (32 kbps MP3, 22 kHz) | [input](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/jigsaw_input.mp3) | [restored](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/jigsaw_restored.flac) |
+| Fleetwood Mac — Dreams (32 kbps MP3, 22 kHz) | [input](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/dreams_input.mp3) | [restored](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/dreams_restored.flac) |
+| Dave Brubeck — Take Five (32 kbps MP3, 22 kHz) | [input](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/take_five_input.mp3) | [restored](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/take_five_restored.flac) |
+| Dua Lipa — Levitating (48 kbps AAC, 24 kHz) | [input](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/levitating_input.m4a) | [restored](https://raw.githubusercontent.com/baicai-1145/overtone-mlx/main/samples/levitating_restored.flac) |
 
 ## Tests
 
-Run `python -m unittest discover -s tests -v` from the checkout. The checkpoint tests use local files in `weights/` and skip when the Small checkpoint is absent.
+For development, install from a checkout in a fresh virtual environment.
+
+```bash
+git clone https://github.com/baicai-1145/overtone-mlx.git
+cd overtone-mlx
+python -m pip install -e .
+python -m unittest discover -s tests -v
+```
+
+The checkpoint tests use local files in `weights/` and skip when the Small checkpoint is absent.
 
 ## License and credits
 
-This fork retains the [Apache 2.0 license](LICENSE) and the original project's samples and spectrogram. The MLX port changes model inference, audio processing, the CLI and the mpv backend. Model weights are distributed separately by [mrfakename](https://huggingface.co/mrfakename/overtone).
+This fork retains the [Apache 2.0 license](https://github.com/baicai-1145/overtone-mlx/blob/main/LICENSE) and the original project's samples and spectrogram. The MLX port changes model inference, audio processing, the CLI and the mpv backend. Model weights are distributed separately by [mrfakename](https://huggingface.co/mrfakename/overtone).

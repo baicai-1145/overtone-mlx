@@ -15,7 +15,6 @@ from .spectral import SAMPLE_RATE
 
 def _run_enhance(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(
-        prog="overtone",
         description="Restore compressed or band-limited stereo audio to 48 kHz.",
     )
     parser.add_argument("input", type=Path, help="Input audio file (mp3, aac, m4a, ogg, opus, wav, flac)")
@@ -74,7 +73,7 @@ def _run_enhance(argv: list[str]) -> None:
 
 def _run_install_mpv(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(
-        prog="overtone install-mpv",
+        prog=f"{Path(sys.argv[0]).name} install-mpv",
         description="Install the Overtone mpv plugin (toggle with Alt+o).",
     )
     parser.add_argument("--dir", type=Path, default=None, help="Custom mpv config directory")
@@ -100,7 +99,7 @@ def _run_install_mpv(argv: list[str]) -> None:
 
 def _run_uninstall_mpv(argv: list[str]) -> None:
     parser = argparse.ArgumentParser(
-        prog="overtone uninstall-mpv",
+        prog=f"{Path(sys.argv[0]).name} uninstall-mpv",
         description="Remove the Overtone mpv plugin.",
     )
     parser.add_argument("--dir", type=Path, default=None, help="Custom mpv config directory")
@@ -118,7 +117,7 @@ def _run_mpv_server(argv: list[str]) -> None:
     from .mpv_server import run_server
 
     parser = argparse.ArgumentParser(
-        prog="overtone mpv-server",
+        prog=f"{Path(sys.argv[0]).name} mpv-server",
         description="Run the local HTTP streaming server for mpv.",
     )
     parser.add_argument("--host", default="127.0.0.1")
